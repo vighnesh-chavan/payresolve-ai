@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: payresolve-postgres
+    environment:
+      - POSTGRES_USER=payresolve
+      - POSTGRES_PASSWORD=payresolve
+      - POSTGRES_DB=payresolve
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payresolve -d payresolve"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  payresolve:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: payresolve-mvp
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8000:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - DATABASE_URL=postgresql+psycopg://payresolve:payresolve@postgres:5432/payresolve
+      - RECEIPT_STORAGE_DIR=/app/data/receipts
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-4-neon}
+      - GEMINI_EMBEDDING_MODEL=${GEMINI_EMBEDDING_MODEL:-gemini-embedding-2}
+      - GEMINI_DECISION_MODEL=${GEMINI_DECISION_MODEL:-gemini-decision-2}
+      - DEMO_TOKEN=${DEMO_TOKEN:-payresolve-demo-2026}
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  pgdata:
