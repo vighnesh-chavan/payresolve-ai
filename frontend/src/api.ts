@@ -32,9 +32,27 @@ export async function fetchDashboard(): Promise<DashboardData> {
   return apiFetch<DashboardData>("/api/dashboard");
 }
 
-export async function fetchScenarios(): Promise<ScenarioItem[]> {
-  const data = await apiFetch<{ scenarios: ScenarioItem[] }>("/api/scenarios");
-  return data.scenarios;
+let scenariosCache: ScenarioItem[] | null = null;
+let scenariosInFlight: Promise<ScenarioItem[]> | null = null;
+
+export function getCachedScenarios(): ScenarioItem[] | null {
+  return scenariosCache;
+}
+
+export async function fetchScenarios(options?: { force?: boolean }): Promise<ScenarioItem[]> {
+  if (!options?.force && scenariosInFlight) {
+    return scenariosInFlight;
+  }
+  const req = apiFetch<{ scenarios: ScenarioItem[] }>("/api/scenarios")
+    .then((data) => {
+      scenariosCache = data.scenarios;
+      return data.scenarios;
+    })
+    .finally(() => {
+      scenariosInFlight = null;
+    });
+  scenariosInFlight = req;
+  return req;
 }
 
 export async function generateScenario(payload: {
@@ -50,6 +68,9 @@ export async function generateScenario(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+  if (scenariosCache) {
+    scenariosCache = [data.scenario, ...scenariosCache.filter((s) => s.id !== data.scenario.id)];
+  }
   return data.scenario;
 }
 

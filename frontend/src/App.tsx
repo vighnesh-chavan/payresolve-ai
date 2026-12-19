@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import Lenis from "lenis";
 import { KeyRound } from "lucide-react";
-import { getDemoToken, setDemoToken } from "./api";
+import { fetchScenarios, getDemoToken, setDemoToken } from "./api";
 import { EXPO_OUT, ScrollProgressBar } from "./components/MotionPrimitives";
 import { Landing } from "./pages/Landing";
 import { About } from "./pages/About";
@@ -24,6 +24,11 @@ export default function App() {
   const [editingToken, setEditingToken] = useState(false);
   const [scrolledPastHero, setScrolledPastHero] = useState(false);
   const lenisRef = useRef<Lenis | null>(null);
+
+  // Prefetch scenarios on initial load so New Case renders instantaneously
+  useEffect(() => {
+    fetchScenarios().catch(() => {});
+  }, []);
 
   // Lusion-grade buttery smooth scrolling via Lenis (respects prefers-reduced-motion)
   useEffect(() => {

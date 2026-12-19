@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -91,11 +92,23 @@ def _receipt_url(receipt_path: str | None) -> str | None:
     return f"/api/receipts/{name}"
 
 
-def _serialize_scenario(db: Session, s: Scenario) -> dict[str, Any]:
-    payments = db.query(PaymentAttempt).filter(PaymentAttempt.scenario_id == s.id).all()
-    orders = db.query(Order).filter(Order.scenario_id == s.id).all()
-    webhooks = db.query(WebhookEvent).filter(WebhookEvent.scenario_id == s.id).all()
-    refunds = db.query(Refund).filter(Refund.scenario_id == s.id).all()
+def _serialize_scenario(
+    db: Session,
+    s: Scenario,
+    *,
+    payments: list[PaymentAttempt] | None = None,
+    orders: list[Order] | None = None,
+    webhooks: list[WebhookEvent] | None = None,
+    refunds: list[Refund] | None = None,
+) -> dict[str, Any]:
+    if payments is None:
+        payments = db.query(PaymentAttempt).filter(PaymentAttempt.scenario_id == s.id).all()
+    if orders is None:
+        orders = db.query(Order).filter(Order.scenario_id == s.id).all()
+    if webhooks is None:
+        webhooks = db.query(WebhookEvent).filter(WebhookEvent.scenario_id == s.id).all()
+    if refunds is None:
+        refunds = db.query(Refund).filter(Refund.scenario_id == s.id).all()
     return {
         "id": s.id,
         "title": s.title,
@@ -155,6 +168,36 @@ def _serialize_scenario(db: Session, s: Scenario) -> dict[str, Any]:
         },
         "created_at": s.created_at.isoformat() if s.created_at else None,
     }
+
+
+def _serialize_scenarios_batch(db: Session, rows: list[Scenario]) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    ids = [s.id for s in rows]
+    payments_by_scn: dict[str, list[PaymentAttempt]] = defaultdict(list)
+    for p in db.query(PaymentAttempt).filter(PaymentAttempt.scenario_id.in_(ids)).all():
+        payments_by_scn[p.scenario_id].append(p)
+    orders_by_scn: dict[str, list[Order]] = defaultdict(list)
+    for o in db.query(Order).filter(Order.scenario_id.in_(ids)).all():
+        orders_by_scn[o.scenario_id].append(o)
+    webhooks_by_scn: dict[str, list[WebhookEvent]] = defaultdict(list)
+    for w in db.query(WebhookEvent).filter(WebhookEvent.scenario_id.in_(ids)).all():
+        webhooks_by_scn[w.scenario_id].append(w)
+    refunds_by_scn: dict[str, list[Refund]] = defaultdict(list)
+    for r in db.query(Refund).filter(Refund.scenario_id.in_(ids)).all():
+        refunds_by_scn[r.scenario_id].append(r)
+
+    return [
+        _serialize_scenario(
+            db,
+            s,
+            payments=payments_by_scn.get(s.id, []),
+            orders=orders_by_scn.get(s.id, []),
+            webhooks=webhooks_by_scn.get(s.id, []),
+            refunds=refunds_by_scn.get(s.id, []),
+        )
+        for s in rows
+    ]
 
 
 def _serialize_investigation(db: Session, inv: Investigation) -> dict[str, Any]:
@@ -384,10 +427,29 @@ def get_dashboard(db: Session = Depends(get_db)):
         "rejected": sum(1 for i in investigations if i.status == InvestigationStatus.REJECTED.value),
         "scenarios_total": scenarios_count,
     }
+    inv_ids = [inv.id for inv in investigations]
+    scn_ids = list({inv.scenario_id for inv in investigations if inv.scenario_id})
+    recs_by_inv = (
+        {
+            r.investigation_id: r
+            for r in db.query(Recommendation).filter(Recommendation.investigation_id.in_(inv_ids)).all()
+        }
+        if inv_ids
+        else {}
+    )
+    scns_by_id = (
+        {
+            s.id: s
+            for s in db.query(Scenario).filter(Scenario.id.in_(scn_ids)).all()
+        }
+        if scn_ids
+        else {}
+    )
+
     items = []
     for inv in investigations:
-        rec = db.query(Recommendation).filter(Recommendation.investigation_id == inv.id).first()
-        scn = db.get(Scenario, inv.scenario_id) if inv.scenario_id else None
+        rec = recs_by_inv.get(inv.id)
+        scn = scns_by_id.get(inv.scenario_id) if inv.scenario_id else None
         items.append(
             {
                 "id": inv.id,
@@ -420,7 +482,7 @@ def list_scenarios(db: Session = Depends(get_db)):
         .order_by(Scenario.is_preset.desc(), Scenario.created_at.desc())
         .all()
     )
-    return {"scenarios": [_serialize_scenario(db, s) for s in rows]}
+    return {"scenarios": _serialize_scenarios_batch(db, rows)}
 
 
 @app.post("/api/scenarios/generate")
@@ -451,6 +513,9 @@ def get_receipt_image(filename: str):
 
 
 # --- Investigations (M2–M9) ---
+
+MAX_RECEIPT_BYTES = 10 * 1024 * 1024
+
 
 @app.post("/api/investigations")
 async def create_investigation(
@@ -489,7 +554,12 @@ async def create_investigation(
         if ext not in (".png", ".jpg", ".jpeg", ".webp"):
             raise HTTPException(status_code=400, detail="Only PNG/JPG/WEBP receipt images are supported")
         out_path = settings.receipt_dir / f"{inv_id}{ext}"
-        content = await receipt_file.read()
+        content = await receipt_file.read(MAX_RECEIPT_BYTES + 1)
+        if len(content) > MAX_RECEIPT_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Receipt image exceeds maximum allowed size of 10 MB",
+            )
         out_path.write_bytes(content)
         receipt_path = str(out_path)
 

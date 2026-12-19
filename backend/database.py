@@ -8,12 +8,27 @@ from backend.config import settings
 Base = declarative_base()
 
 
+def _normalize_database_url(url: str) -> str:
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://"):]
+    return url
+
+
 def make_engine(database_url: str | None = None):
-    url = database_url or settings.database_url
-    connect_args = {}
+    url = _normalize_database_url(database_url or settings.database_url)
+    connect_args: dict = {}
+    engine_kwargs: dict = {"future": True}
     if url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
-    engine = create_engine(url, connect_args=connect_args, future=True)
+    elif url.startswith("postgresql+psycopg"):
+        engine_kwargs["pool_pre_ping"] = True
+        if "supabase.com" in url or ":6543/" in url:
+            connect_args["prepare_threshold"] = None
+            if "sslmode=" not in url:
+                connect_args["sslmode"] = "require"
+    engine = create_engine(url, connect_args=connect_args, **engine_kwargs)
     if url.startswith("sqlite"):
         @event.listens_for(engine, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):

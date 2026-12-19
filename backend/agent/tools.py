@@ -94,8 +94,10 @@ class ToolContext:
         tool_name: str,
         inputs: dict[str, Any],
         fn: Callable[[], dict[str, Any]],
+        *,
+        count_toward_budget: bool = True,
     ) -> dict[str, Any]:
-        if self.call_count >= self.max_calls:
+        if count_toward_budget and self.call_count >= self.max_calls:
             self.step_index += 1
             self.db.add(
                 AgentExecution(
@@ -112,7 +114,8 @@ class ToolContext:
             self.db.commit()
             return {"error": f"Tool call limit ({self.max_calls}) reached. Submit recommendation now."}
 
-        self.call_count += 1
+        if count_toward_budget:
+            self.call_count += 1
         self.step_index += 1
         t0 = time.perf_counter()
         try:
@@ -469,6 +472,7 @@ class ToolContext:
                 "injection_flagged": injection_flagged,
             },
             _impl,
+            count_toward_budget=False,
         )
 
     def as_adk_tools(self) -> list[Callable[..., dict[str, Any]]]:

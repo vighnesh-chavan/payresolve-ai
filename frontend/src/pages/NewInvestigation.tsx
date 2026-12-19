@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, Sparkles, Upload, Play } from "lucide-react";
-import { createInvestigation, fetchScenarios, startInvestigation } from "../api";
+import {
+  createInvestigation,
+  fetchScenarios,
+  getCachedScenarios,
+  startInvestigation,
+} from "../api";
 import type { ScenarioItem } from "../types";
 import { formatRupees, SourceModeBadge } from "../components/Badge";
 import { ScenarioBuilder } from "../components/ScenarioBuilder";
@@ -11,7 +16,9 @@ interface Props {
 }
 
 export function NewInvestigation({ onBack, onStarted }: Props) {
-  const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
+  const cachedScenarios = getCachedScenarios();
+  const [scenarios, setScenarios] = useState<ScenarioItem[]>(cachedScenarios ?? []);
+  const [loading, setLoading] = useState<boolean>(cachedScenarios === null);
   const [showBuilder, setShowBuilder] = useState(false);
 
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>("");
@@ -24,17 +31,21 @@ export function NewInvestigation({ onBack, onStarted }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadScenarios() {
+  async function loadScenarios(force = false) {
+    if (scenarios.length === 0) setLoading(true);
     try {
-      const list = await fetchScenarios();
+      setError(null);
+      const list = await fetchScenarios({ force });
       setScenarios(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load scenarios");
+    } finally {
+      setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadScenarios();
+    loadScenarios(false);
   }, []);
 
   function selectScenario(s: ScenarioItem) {
@@ -124,11 +135,51 @@ export function NewInvestigation({ onBack, onStarted }: Props) {
             <h2 className="text-sm font-semibold tracking-[-0.01em] text-[#1D1D1F]">
               Scenarios Gallery
             </h2>
-            <span className="tabular-nums text-xs text-[#86868B]">{scenarios.length} available</span>
+            <span className="tabular-nums text-xs text-[#86868B]">
+              {loading && scenarios.length === 0 ? "Loading..." : `${scenarios.length} available`}
+            </span>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {scenarios.map((s) => {
+            {loading && scenarios.length === 0
+              ? Array.from({ length: 4 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex animate-pulse flex-col justify-between rounded-2xl bg-white p-5 apple-shadow"
+                  >
+                    <div>
+                      <div className="flex gap-2">
+                        <div className="h-4 w-14 rounded-full bg-[#ECEEF2]" />
+                        <div className="h-4 w-24 rounded-full bg-[#E8F1FD]" />
+                      </div>
+                      <div className="mt-4 h-4 w-4/5 rounded bg-[#ECEEF2]" />
+                      <div className="mt-2 h-3 w-1/2 rounded bg-[#F1F3F6]" />
+                      <div className="mt-3 h-3 w-full rounded bg-[#F1F3F6]" />
+                      <div className="mt-1.5 h-3 w-2/3 rounded bg-[#F1F3F6]" />
+                    </div>
+                    <div className="mt-5 flex items-center justify-between border-t border-black/[0.05] pt-3">
+                      <div className="h-3 w-24 rounded bg-[#F1F3F6]" />
+                      <div className="h-7 w-24 rounded-full bg-[#ECEEF2]" />
+                    </div>
+                  </div>
+                ))
+              : scenarios.length === 0
+              ? (
+                  <div className="col-span-full flex flex-col items-center justify-center rounded-2xl bg-white p-10 text-center apple-shadow">
+                    <p className="text-sm font-medium text-[#1D1D1F]">No scenarios loaded</p>
+                    <p className="mt-1 text-xs text-[#6E6E73]">
+                      Click retry to fetch the preset and generated scenarios.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => loadScenarios(true)}
+                      className="mt-4 rounded-full bg-[#1D1D1F] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#0071E3]"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )
+              : scenarios.map((s) => {
               const active = selectedScenarioId === s.id;
               return (
                 <div

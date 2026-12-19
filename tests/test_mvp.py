@@ -240,3 +240,72 @@ def test_t6_validator_rejects_bad_generated_specs():
     vr3 = validate_scenario_spec(bad_prefix_spec)
     assert vr3.valid is False
     assert any("pay_sim_" in e for e in vr3.errors)
+
+
+def test_receipt_upload_size_limit(client):
+    """C1: POST /api/investigations rejects receipt uploads over 10 MB with HTTP 413."""
+    oversized = b"\x89PNG\r\n\x1a\n" + b"0" * (10 * 1024 * 1024)
+    resp = client.post(
+        "/api/investigations",
+        data={"complaint_text": "My payment succeeded but my order failed."},
+        files={"receipt_file": ("big.png", oversized, "image/png")},
+    )
+    assert resp.status_code == 413, resp.text
+
+
+def test_submit_recommendation_exempt_from_budget(db_session_factory):
+    """C3: submit_recommendation succeeds even after the read tool call budget is exhausted."""
+    from backend.agent.tools import ToolContext
+    from backend.models import Investigation
+
+    db = db_session_factory()
+    try:
+        inv = Investigation(
+            id="inv_budget_test",
+            scenario_id="preset_uc01_order_failed",
+            status="INVESTIGATING",
+            complaint_text="Payment captured but order failed.",
+            customer_name="Budget Test",
+        )
+        db.add(inv)
+        db.commit()
+
+        ctx = ToolContext(db, inv.id, inv.scenario_id, max_calls=1)
+        read_res = ctx.get_payment_details("pay_sim_uc01a1")
+        assert read_res.get("found") is True
+        assert ctx.call_count == 1
+
+        # Second read tool should be blocked by max_calls=1
+        blocked_res = ctx.get_order_details("order_sim_uc01a1")
+        assert "error" in blocked_res
+
+        # submit_recommendation must still succeed (exempt from budget)
+        sub_res = ctx.submit_recommendation(
+            diagnosis="webhook_processing_failure",
+            diagnosis_summary="Payment captured but webhook failed to update order.",
+            recommended_action="reconcile_order",
+            cited_evidence_ids=["EV-001"],
+            cited_policy_ids=["POL-001"],
+            target_payment_id="pay_sim_uc01a1",
+            target_order_id="order_sim_uc01a1",
+        )
+        assert sub_res.get("accepted_for_validation") is True
+        assert ctx.submitted_recommendation is not None
+        assert ctx.call_count == 1
+    finally:
+        db.close()
+
+
+def test_normalize_database_url():
+    """B2: Normalize postgres:// and postgresql:// URLs to postgresql+psycopg://."""
+    from backend.database import _normalize_database_url
+
+    assert (
+        _normalize_database_url("postgresql://u:p@host:6543/postgres")
+        == "postgresql+psycopg://u:p@host:6543/postgres"
+    )
+    assert (
+        _normalize_database_url("postgres://u:p@host:5432/postgres")
+        == "postgresql+psycopg://u:p@host:5432/postgres"
+    )
+    assert _normalize_database_url("sqlite:///./local.db") == "sqlite:///./local.db"

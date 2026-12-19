@@ -125,6 +125,8 @@ gcloud run deploy payresolve-ai \
   --region asia-south1 \
   --allow-unauthenticated \
   --max-instances=1 \
+  --memory=1Gi \
+  --no-cpu-throttling \
   --set-env-vars "GEMINI_MODEL=gemini-4-neon,GEMINI_EMBEDDING_MODEL=gemini-embedding-2,GEMINI_DECISION_MODEL=gemini-decision-2,DEMO_TOKEN=payresolve-demo-2026" \
   --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,DATABASE_URL=DATABASE_URL:latest"
 ```
